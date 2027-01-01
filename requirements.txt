@@ -1,0 +1,4 @@
+# Windows x64, CPython 3.13. Use requirements.lock for reproducible installs.
+mcp>=1.30,<2
+pywin32>=312
+defusedxml>=0.7.1

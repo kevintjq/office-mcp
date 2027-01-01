@@ -1,0 +1,16 @@
+# Publish only reviewed source, documentation and dependency lists.
+/*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/requirements.txt
+!/requirements.lock
+!/setup.ps1
+!/start.ps1
+!/server.py
+!/guard.py
+!/core.py
+!/powerpoint.py
+!/word.py
+!/excel.py
+!/verify.py
