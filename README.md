@@ -1,55 +1,113 @@
-# Office MCP for Windows
+<h1 align="center">Office MCP for Windows</h1>
 
-Office MCP 通过 Windows COM 操作桌面版 PowerPoint、Word 和 Excel。MCP 客户端通过本地标准输入输出（STDIO）调用 38 个工具，可编辑原生对象、读取表格、排版和导出文件。服务只允许在指定目录内读写受支持的文档，不监听网络端口。
+<p align="center">
+  <strong>在桌面版 PowerPoint、Word 和 Excel 里，直接编辑原生对象。</strong><br>
+  <sub>Windows COM &nbsp;·&nbsp; Python 3.13 &nbsp;·&nbsp; MCP over stdio &nbsp;·&nbsp; MIT</sub>
+</p>
 
-## 安装与启动
+<p align="center">
+  <a href="#快速开始">快速开始</a> &nbsp; / &nbsp;
+  <a href="#运行示例">运行示例</a> &nbsp; / &nbsp;
+  <a href="#工具索引">工具索引</a> &nbsp; / &nbsp;
+  <a href="#使用边界">使用边界</a>
+</p>
 
-需要已登录的交互式 Windows 桌面、可正常启动的 Microsoft Office 桌面应用、PowerShell 7、Git 和 CPython 3.13 x64。请将 `$ResearchRoot` 设为已存在且允许服务访问的专用目录。
+Office MCP 是一个本地 [Model Context Protocol](https://modelcontextprotocol.io/) 服务。它通过 Windows COM 调用你已安装的 Office。你可以让 MCP 客户端接手正在编辑的文档，随后在 Office 中继续拖动形状、修改公式或更新目录。
+
+| 应用 | 可以直接交给客户端的任务 | 可编辑的结果 |
+| --- | --- | --- |
+| **PowerPoint** | 将感知、规划、控制画成三个等距模块，用箭头连接 | 独立形状、文本框、连接线 |
+| **Word** | 把实验记录排成 A4 报告，给表格加题注，生成目录 | 标题样式、编号域、目录域 |
+| **Excel** | 导入轨迹 CSV，以时间为横轴绘制 X、Y、Z 三条曲线 | 工作表、数值公式、原生图表 |
+
+> **运行条件**　需要已登录的 Windows 桌面和可正常启动的 Office 桌面应用。服务通过标准输入输出通信，无需开放网络端口。请只连接可信客户端，并为它指定独立的文档目录。
+
+## 快速开始
+
+### 1. 安装服务
+
+准备 Git、PowerShell 7 和 **CPython 3.13 x64**。在 PowerShell 中运行以下命令。示例将代码和可读写的文档分开放置。
 
 ```powershell
-$McpRoot = Join-Path $HOME 'MCP'
-$ResearchRoot = Join-Path $HOME 'Research'
+$Repo = Join-Path $HOME 'MCP\Office-MCP'
+$ResearchRoot = Join-Path $HOME 'OfficeDocuments'
 $PythonPath = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
-$Repo = Join-Path $McpRoot 'Office-MCP'
-if (Test-Path -LiteralPath $Repo) { throw '请先核对已有目录' }
-git clone --branch main https://github.com/kevintjq/office-mcp.git $Repo
+
+if (Test-Path -LiteralPath $Repo) { throw '请先检查已有仓库目录' }
+git clone https://github.com/kevintjq/office-mcp.git $Repo
 if ($LASTEXITCODE) { throw '克隆失败' }
+
+New-Item -ItemType Directory -Path $ResearchRoot -Force | Out-Null
 Set-Location -LiteralPath $Repo
 .\setup.ps1 -ResearchRoot $ResearchRoot -PythonPath $PythonPath
 ```
 
-初始化脚本在仓库内新建 `.venv`，按 [requirements.lock](requirements.lock) 安装二进制包。离线安装可加 `-Wheelhouse` 指向包含全部匹配 wheel 的目录。已有虚拟环境仅做依赖和导入检查。`office.local.json` 只保存本机允许访问的根目录。配置缺失、路径无效或根目录经过联接时，服务拒绝启动。
+如果默认 Python 版本不匹配，请把 `$PythonPath` 改为 3.13 x64 解释器的完整路径。[安装脚本](setup.ps1) 在仓库内创建 `.venv`，按 [锁定版本](requirements.lock) 安装依赖，并将文档根目录写入本机的 `office.local.json`。文档目录不能是盘符根目录，也不能经过符号链接或目录联接。
 
-在支持 STDIO 的 MCP 客户端设置服务名 `office`。用下列 PowerShell 命令生成客户端需要的可执行文件和参数。每个参数作为独立字符串传入。
+### 2. 连接 MCP 客户端
+
+在同一 PowerShell 窗口运行以下命令，生成包含本机绝对路径的 JSON 配置。将 `office` 条目合并到客户端已有的 `mcpServers` 中。如果客户端使用表单，请选择 **stdio** 并分别填写 `command` 和各项 `args`。
 
 ```powershell
 @{
-    command = Join-Path $Repo '.venv\Scripts\python.exe'
-    args = @('-I', '-B', '-X', 'utf8', (Join-Path $Repo 'server.py'))
-} | ConvertTo-Json
+    mcpServers = @{
+        office = @{
+            command = Join-Path $Repo '.venv\Scripts\python.exe'
+            args = @('-I', '-B', '-X', 'utf8', (Join-Path $Repo 'server.py'))
+        }
+    }
+} | ConvertTo-Json -Depth 5
 ```
 
-重启客户端，检查服务工具列表，并分别调用 `office_status`，参数 `application` 取 `ppt`、`word`、`excel`。状态查询可能启动空实例，返回值包括当前文档名称。只连接可信客户端，共享日志之前先去掉私人信息。
+### 3. 验证连接
 
-## 使用
+重新加载客户端后，发送这条指令：
 
-- “连接我指定的 PowerPoint，先另存到指定项目的新文件，再将第一页的三个模块水平等距分布。”
-- “创建 A4 Word 报告，宋体正文、Times New Roman 英文、1.5 倍行距。先列提纲再排版。”
-- “把指定目录中的轨迹 CSV 导入新工作簿，用 Time 作为横轴绘制 X、Y、Z 折线图。”
+> 调用 office_status，分别查询 ppt、word 和 excel 的版本及打开的文档数量。不要新建、保存或关闭文档。
 
-office_status(application="ppt"、"word" 或 "excel") 返回应用版本和当前文件名。对已打开并保存的文件，使用 office_attach 并传 expected_name；新建用各应用 create，打开用 office_open。后续始终使用返回的 doc 编号，重连后重新获取。文档改动直接在桌面可见。先另存新文件再编辑可保护原稿。只用本地绝对路径，父目录须存在，所有保存和导出均拒绝同名覆盖。当前实例由 Windows COM 注册表中的活动对象决定，多开时先切换到目标窗口再移开焦点；不保证枚举所有进程。若有对话框请先处理。
+状态查询可能启动应用，并返回已打开的文档名。分享日志前请检查其中的文件名和路径。
 
-## 工具清单（38 项）
+## 运行示例
 
-### 通用
+在仓库目录中运行以下命令，无需先配置 MCP 客户端。脚本会启动真实的桌面应用，使用模拟飞行数据生成示例文件。
+
+```powershell
+.\start.ps1 -Samples
+```
+
+打开文档根目录下的 `99_Temp\Office\`，查看本次运行的独立子目录。[示例脚本](verify.py) 展示了三种操作：
+
+- **PowerPoint**　移动导航流程图中的模块，检查连接线是否跟随。对照 `navigation.png` 和 `navigation.pdf` 查看导出效果。
+- **Word**　查看模拟航迹采样表及自动编号的表题，对照 `report.pdf` 检查分页。
+- **Excel**　修改一个坐标值，观察三轴位置图表的变化。`trajectory-data.pdf` 仅导出数据区域。
+
+### 编辑已打开的文件
+
+例如，在 PowerPoint 中打开上一节生成的 `Office_MCP_Test.pptx`，然后告诉客户端：
+
+> 核对当前演示文稿名为 Office_MCP_Test.pptx，先另存为 navigation-review.pptx。读取第一页对象名称，列出三个主要模块的位置，等我确认后再调整间距。
+
+客户端先调用 `office_status`，再用 `office_attach` 的 `expected_name` 核对目标。后续调用都要传入返回的 `doc`，重连后需要重新获取。若同时运行多个 Office 实例，请先核对当前文档。COM 不保证能枚举所有实例。
+
+**编辑会直接反映在桌面窗口中。** 保护原件时请先另存副本。文件路径须为授权目录内的本机绝对路径，父目录必须已存在。保存和导出需要使用新文件名。
+
+## 工具索引
+
+共 **38** 个工具。展开任一组查看具体调用名称。幻灯片、段落和工作表序号从 1 开始。
+
+<details>
+<summary><strong>文档管理</strong> · 5 个工具</summary>
 
 - `office_status` 查询应用版本、打开的文档和当前活动文档。必要时启动空实例。
-- `office_attach` 核对活动文档文件名后，连接已在桌面打开的科研目录内普通文档。不会关闭它。
+- `office_attach` 核对活动文档文件名后，连接已在桌面打开的授权目录内普通文档。不会关闭它。
 - `office_open` 打开本地普通 pptx/docx/xlsx，禁止宏及外部关系。返回 doc。
 - `office_save_as` 另存为全新 .pptx/.docx/.xlsx 文件，不覆盖现有文件。
 - `office_close` 仅关闭本服务新建或打开的文档。丢弃未保存内容必须明确指定 discard。
 
-### PowerPoint
+</details>
+
+<details>
+<summary><strong>PowerPoint</strong> · 10 个工具</summary>
 
 - `ppt_create` 新建演示文稿，默认 16:9，坐标和尺寸用磅。
 - `ppt_inspect` 读取幻灯片数量、页面尺寸及指定页的对象名称、类型、位置和文本。
@@ -62,7 +120,10 @@ office_status(application="ppt"、"word" 或 "excel") 返回应用版本和当�
 - `ppt_table` 从二维数组创建可编辑的 PowerPoint 表格。
 - `ppt_export` 导出全部为 PDF，或指定单页为 PNG/JPG。
 
-### Word
+</details>
+
+<details>
+<summary><strong>Word</strong> · 13 个工具</summary>
 
 - `word_create` 新建 Word 文档。
 - `word_read` 读取页数、表格数、目录数及正文段落（含表格单元格段落）。
@@ -78,7 +139,10 @@ office_status(application="ppt"、"word" 或 "excel") 返回应用版本和当�
 - `word_toc` 在开头生成或更新第一个目录，只更新目录域。
 - `word_pdf` 导出 PDF，不更新外部链接。
 
-### Excel
+</details>
+
+<details>
+<summary><strong>Excel</strong> · 10 个工具</summary>
 
 - `excel_create` 新建只有一张工作表的本地工作簿。
 - `excel_sheets` 查询或管理工作表。add、rename 用 new_name，删除需指定名称并确认。
@@ -91,27 +155,37 @@ office_status(application="ppt"、"word" 或 "excel") 返回应用版本和当�
 - `excel_filter_sort` 对含表头区域排序、筛选或清除筛选。field 从区域首列 1 起算，criteria 如 >5。
 - `excel_pdf` 将指定区域导出 PDF。
 
-## 验收与边界
+</details>
+
+## 使用边界
 
 - Windows 上的轻量验证覆盖 CPython 3.13.7 x64、独立环境重建、38 项工具发现及三个 Office 16.0 应用的状态查询。没有逐项重跑编辑和导出场景。
 - 仅接受配置根目录内普通无宏 pptx、docx、xlsx，拒绝重解析路径、外部关系、宏、部分嵌入对象和数据连接。检查文档包后打开，临时禁用自动化宏，Word 禁止打开更新链接，Excel 使用 UpdateLinks=0。请只处理可信文档。对原本已打开的文档无法追溯打开时的事件，外部插件和用户手工操作不由本服务控制。
 - 只在专用 STA 线程访问 COM。关闭工具不接收外部文档；有未保存改动需明确 discard。断开不代用户丢弃有内容的窗口。异常终止、加载项或 Office 弹窗可能延迟释放。服务不强杀进程。
 - PPT 几何单位为磅，连接点按矩形设计；SVG 限静态子集。Word 基于正文段落序号，表格、目录也会影响编号；查找替换仅针对正文的普通文字。Excel 单次 5 万格，仅本表 A1 数值公式和 excel.py 的 FUNCTIONS 白名单，不支持宏、跨工作簿公式；significant 仅改变显示。未覆盖所有参数组合、各版本 Office、多人协作或多个同类实例。
 
-## 维护与换机
+<details>
+<summary><strong>离线安装、诊断与换机</strong></summary>
 
-- `.\start.ps1` 启动 STDIO 服务，手动启动时会等待客户端输入。服务使用仓库同级的 `Temp` 存放运行临时文件，需有写权限。
+- 离线安装时给 `setup.ps1` 传入 `-Wheelhouse` 和包含匹配 wheel 文件的目录。已有虚拟环境仅做依赖及导入检查。
+
+- `.\start.ps1` 启动 STDIO 服务，手动启动时会等待客户端输入。服务使用与仓库同级的 `Temp` 存放运行临时文件，需有写权限。
 - `.\start.ps1 -Samples` 生成模拟文档，`-Verify` 执行完整桌面验收。两者直接使用本仓库的服务，输出位于科研根的 `99_Temp\Office` 独立批次。日常检查只需查询状态。
 - 换机请在新路径重新克隆、运行初始化脚本并更新客户端入口。不要复制虚拟环境。变更已配置的根目录前，停止服务并另存现有 `office.local.json`，移走旧配置后重新初始化。工作文档需单独备份。
 - [requirements.txt](requirements.txt) 列出直接依赖。升级时用独立环境验证，再通过 `python -m pip freeze` 更新锁文件并核对差异。锁文件记录版本，不保证包源可用性。
 
-## Git 管理
+</details>
 
-只维护 `main`。日常直接在 `main` 开发、提交和推送，用 commit 记录变更。同步前运行 `git fetch origin`，核对差异后用 `git merge --ff-only origin/main` 快进。历史分叉时先检查双方提交，禁止强推或改写已提交的历史。
+<details>
+<summary><strong>贡献与版本管理</strong></summary>
+
+只维护 `main`。日常直接在 `main` 开发、提交和推送，使用英文 Conventional Commits 标题记录变更。同步前运行 `git fetch origin`，核对差异后用 `git merge --ff-only origin/main` 快进。历史分叉时先检查双方提交，禁止强推或改写已提交的历史。
 
 正式版本用 Git Tag 标识。保留已有标签，不为日常修改打标签。只有维护者明确要求时才创建分支、标签或 Release。发现其他分支时，先用 `git branch -a --no-merged main` 检查未合并工作，不自动删除分支。
 
 公开提交前核对 `git diff --cached`、作者邮箱和许可。仓库只跟踪白名单内的源码、脚本、依赖清单、文档及许可证。本机路径、认证信息、虚拟环境、日志和生成的文档不得提交。
+
+</details>
 
 ## 许可
 
